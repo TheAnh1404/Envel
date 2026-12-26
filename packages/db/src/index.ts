@@ -6,6 +6,20 @@ export type PoolClient = pg.PoolClient;
 
 let sharedPool: pg.Pool | null = null;
 
+function shouldUseSsl(url: string): boolean {
+  if (url.includes('sslmode=disable')) return false;
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'localhost' || host === '127.0.0.1' || host === 'postgres' || host === 'db' || host === 'host.docker.internal') {
+      return false;
+    }
+    return true;
+  } catch {
+    return !url.includes('localhost') && !url.includes('127.0.0.1');
+  }
+}
+
 export function getPool(connectionString?: string): pg.Pool {
   if (!sharedPool) {
     const url = connectionString ?? process.env.DATABASE_URL;
@@ -14,8 +28,8 @@ export function getPool(connectionString?: string): pg.Pool {
     }
     sharedPool = new Pool({
       connectionString: url,
-      ssl: url.includes('localhost') || url.includes('127.0.0.1') ? false : { rejectUnauthorized: false },
-      max: 12,
+      ssl: shouldUseSsl(url) ? { rejectUnauthorized: false } : false,
+      max: Number(process.env.DB_POOL_MAX || 12),
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 15_000,
     });
