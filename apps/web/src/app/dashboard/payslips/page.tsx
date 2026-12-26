@@ -1,13 +1,17 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { FileText, Download, Unlock, ShieldCheck, Loader2, Lock } from 'lucide-react';
+import Link from 'next/link';
+import { FileText, Download, Unlock, ShieldCheck, Loader2, Lock, Wallet, Landmark, ArrowRight } from 'lucide-react';
 import { decryptElGamal, deriveElGamalKeypairFromSeed } from '@envel/crypto';
-import { apiFetch, formatUsd, getStoredSession, shortHex } from '@/lib/api';
+import { apiFetch, formatUsd, getStoredSession, shortHex, type SessionData } from '@/lib/api';
 import { downloadCryptographicPayslipPdf } from '@/lib/pdf-payslip';
 
 export default function PayslipsPage() {
+  const [session, setSession] = useState<SessionData | null>(null);
   const [data, setData] = useState<any>(null);
+  const [walletSummary, setWalletSummary] = useState<any>(null);
+  const [scope, setScope] = useState<'MINE' | 'ALL'>('MINE');
   const [decrypted, setDecrypted] = useState<Record<string, number>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -15,8 +19,17 @@ export default function PayslipsPage() {
   useEffect(() => {
     const s = getStoredSession();
     if (!s) return;
-    apiFetch(`/audit/records?workspaceId=${s.workspace.id}`)
-      .then((res) => setData(res))
+    setSession(s);
+    setScope(s.user.role === 'EMPLOYEE' ? 'MINE' : 'ALL');
+
+    Promise.all([
+      apiFetch(`/audit/records?workspaceId=${s.workspace.id}`),
+      apiFetch(`/workspaces/${s.workspace.id}/wallet-summary?email=${encodeURIComponent(s.user.email)}`),
+    ])
+      .then(([res, ws]) => {
+        setData(res);
+        setWalletSummary(ws);
+      })
       .finally(() => setLoading(false));
   }, []);
 
@@ -53,7 +66,7 @@ export default function PayslipsPage() {
     }
   }
 
-  if (loading) {
+  if (loading || !session) {
     return (
       <div className="py-24 flex items-center justify-center text-zinc-400 gap-2">
         <Loader2 className="w-5 h-5 animate-spin text-emerald-400" /> Loading encrypted payslips…
@@ -61,20 +74,101 @@ export default function PayslipsPage() {
     );
   }
 
+  const isEmployee = session.user.role === 'EMPLOYEE';
+  const records = (data?.records || []).filter((r: any) =>
+    isEmployee || scope === 'MINE' ? r.email.toLowerCase() === session.user.email.toLowerCase() : true
+  );
+
+  const myDecryptedTotal = (data?.records || [])
+    .filter((r: any) => r.email.toLowerCase() === session.user.email.toLowerCase())
+    .reduce((sum: number, r: any) => sum + (decrypted[r.id] ?? 0), 0);
+
+  const withdrawn = Number(walletSummary?.withdrawnUsdc || 0);
+  const available = Math.max(0, myDecryptedTotal - withdrawn);
+
   return (
     <div className="space-y-6">
-      <div>
-        <div className="text-xs font-mono uppercase tracking-widest text-emerald-400 mb-1">
-          Offline Verifiable Cryptographic Artifacts
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <div className="text-xs font-mono uppercase tracking-widest text-emerald-400 mb-1">
+            {isEmployee ? 'Role-Scoped Private Wallet • Zero Colleague Leakage' : 'Offline Verifiable Cryptographic Artifacts'}
+          </div>
+          <h1 className="font-display text-3xl font-bold text-white">
+            {isEmployee ? 'My Private Wallet & Payslips' : 'Private Payslip Vault'}
+          </h1>
+          <p className="text-sm text-zinc-400 mt-1">
+            Decrypt your personal ElGamal ciphertext locally in browser RAM and export a signed PDF payslip with embedded QR proof.
+          </p>
         </div>
-        <h1 className="font-display text-3xl font-bold text-white">Private Payslip Vault</h1>
-        <p className="text-sm text-zinc-400 mt-1">
-          Decrypt your personal ElGamal ciphertext locally in browser RAM and export a signed PDF payslip with embedded QR proof.
-        </p>
+
+        {!isEmployee && (
+          <div className="flex items-center gap-1.5 bg-white/[0.04] p-1 rounded-xl border border-white/[0.08]">
+            <button
+              onClick={() => setScope('MINE')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                scope === 'MINE' ? 'bg-white text-[#05060a]' : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              My Payslips
+            </button>
+            <button
+              onClick={() => setScope('ALL')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                scope === 'ALL' ? 'bg-white text-[#05060a]' : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              All Records ({data?.records?.length || 0})
+            </button>
+          </div>
+        )}
       </div>
 
+      {/* Personal Passkey Wallet Summary Bar */}
+      <div className="glass-card rounded-3xl p-6 bg-gradient-to-br from-emerald-500/10 via-transparent to-indigo-500/10 border-emerald-500/20">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+          <div className="flex items-center gap-4">
+            <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-400/40 flex items-center justify-center">
+              <Wallet className="w-6 h-6 text-emerald-400" />
+            </div>
+            <div>
+              <div className="text-xs font-mono text-emerald-300">PASSKEY SMART WALLET • {session.user.email}</div>
+              <div className="font-mono text-xs text-zinc-400 mt-0.5">{shortHex(session.user.walletAddress, 12, 8)}</div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-6">
+            <div>
+              <div className="text-[10px] font-mono uppercase text-zinc-500">Decrypted Earned</div>
+              <div className="font-display text-lg font-bold text-white sensitive-value">
+                {myDecryptedTotal > 0 ? formatUsd(myDecryptedTotal) : 'Locked'}
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] font-mono uppercase text-zinc-500">Withdrawn (SEP-24)</div>
+              <div className="font-display text-lg font-bold text-cyan-300 sensitive-value">
+                {formatUsd(withdrawn)}
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] font-mono uppercase text-zinc-500">Available</div>
+              <div className="font-display text-lg font-bold text-emerald-300 sensitive-value">
+                {myDecryptedTotal > 0 ? formatUsd(available) : 'Decrypt below'}
+              </div>
+            </div>
+          </div>
+
+          <Link
+            href="/dashboard/offramp"
+            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-white text-[#05060a] text-sm font-bold hover:bg-emerald-300 transition shrink-0"
+          >
+            <Landmark className="w-4 h-4" /> Cash-Out <ArrowRight className="w-3.5 h-3.5" />
+          </Link>
+        </div>
+      </div>
+
+      {/* Payslip Cards */}
       <div className="grid md:grid-cols-2 gap-5">
-        {data?.records?.map((rec: any) => {
+        {records.map((rec: any) => {
           const val = decrypted[rec.id];
           return (
             <div key={rec.id} className="glass-card glass-card-hover rounded-3xl p-6 flex flex-col justify-between gap-5">

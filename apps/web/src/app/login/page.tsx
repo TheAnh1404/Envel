@@ -3,9 +3,29 @@
 import { useState, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
-import { Fingerprint, Lock, Sparkles, ArrowLeft, ShieldCheck, Loader2, UserCheck } from 'lucide-react';
+import {
+  Fingerprint,
+  Lock,
+  Sparkles,
+  ArrowLeft,
+  ShieldCheck,
+  Loader2,
+  UserCheck,
+  KeyRound,
+  Copy,
+  Download,
+  Check,
+} from 'lucide-react';
+import { generateElGamalKeypair } from '@envel/crypto';
 import { apiFetch, saveSession } from '@/lib/api';
 import { createOrDerivePasskey } from '@/lib/passkey';
+
+interface BackupKeyData {
+  workspaceName: string;
+  vaultContractId: string;
+  auditorPublicKeyHex: string;
+  auditorPrivateKeyHex: string;
+}
 
 function LoginInner() {
   const router = useRouter();
@@ -14,6 +34,8 @@ function LoginInner() {
   const [workspaceName, setWorkspaceName] = useState('');
   const [loading, setLoading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [backupKey, setBackupKey] = useState<BackupKeyData | null>(null);
+  const [copied, setCopied] = useState(false);
 
   async function handleDemoRole(role: 'OWNER' | 'APPROVER' | 'ACCOUNTANT' | 'EMPLOYEE', redirect = '/dashboard') {
     setError(null);
@@ -46,6 +68,9 @@ function LoginInner() {
         body: JSON.stringify({ email, purpose: 'REGISTER_OR_LOGIN' }),
       });
       const pk = await createOrDerivePasskey(email, ch.challenge);
+      // Generate dedicated Auditor Viewing Keypair in browser RAM (private key never leaves device!)
+      const auditorKp = generateElGamalKeypair();
+
       const res = await apiFetch('/auth/register-passkey', {
         method: 'POST',
         body: JSON.stringify({
@@ -55,15 +80,47 @@ function LoginInner() {
           credentialId: pk.credentialId,
           secp256r1PubkeyHex: pk.secp256r1PubkeyHex,
           elgamalPubkeyHex: pk.elgamalPubkeyHex,
+          auditorPubkeyHex: auditorKp.publicKeyHex,
         }),
       });
       saveSession(res);
-      router.push('/dashboard');
+
+      // Prompt user to back up their newly generated Viewing Key if new workspace created
+      if (workspaceName.trim().length > 0) {
+        setBackupKey({
+          workspaceName: res.workspace.name,
+          vaultContractId: res.workspace.vaultContractId,
+          auditorPublicKeyHex: auditorKp.publicKeyHex,
+          auditorPrivateKeyHex: auditorKp.privateKeyHex,
+        });
+      } else {
+        router.push('/dashboard');
+      }
     } catch (err: any) {
       setError(err.message || 'Passkey setup failed');
     } finally {
       setLoading(null);
     }
+  }
+
+  function handleCopyKey() {
+    if (!backupKey) return;
+    navigator.clipboard.writeText(backupKey.auditorPrivateKeyHex);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  }
+
+  function handleDownloadKeyfile() {
+    if (!backupKey) return;
+    const blob = new Blob([JSON.stringify({ ...backupKey, createdAt: new Date().toISOString(), warning: 'Keep secret! Never share on-chain or with unauthorized staff.' }, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `envel-viewing-key-${backupKey.workspaceName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
   }
 
   return (
@@ -143,7 +200,7 @@ function LoginInner() {
 
             <div className="mt-5 flex items-center gap-2 text-xs text-zinc-500">
               <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
-              <span>Private keys derived via WebAuthn PRF stay strictly in your browser RAM.</span>
+              <span>Private keys &amp; Auditor Viewing Keys stay strictly in your browser RAM.</span>
             </div>
           </div>
 
@@ -162,8 +219,8 @@ function LoginInner() {
                 {[
                   { role: 'OWNER' as const, name: 'Linh Nguyen (OWNER / Admin)', desc: 'Upload CSV, run ZK payroll prover, fund vault', to: '/dashboard' },
                   { role: 'APPROVER' as const, name: 'Minh Tran (APPROVER / Co-Founder)', desc: 'Review batches & cast M-of-N Passkey signature', to: '/dashboard/payroll' },
-                  { role: 'ACCOUNTANT' as const, name: 'Hoang Le (ACCOUNTANT / Auditor)', desc: 'Paste Viewing Key & decrypt ciphertexts in browser', to: '/dashboard/audit' },
-                  { role: 'EMPLOYEE' as const, name: 'Sofia Chen (EMPLOYEE)', desc: 'View private payslip PDF/QR & SEP-24 cash-out', to: '/dashboard/payslips' },
+                  { role: 'ACCOUNTANT' as const, name: 'Hoang Le (ACCOUNTANT / Auditor)', desc: 'Paste Viewing Key, decrypt & verify PDF QR', to: '/dashboard/audit' },
+                  { role: 'EMPLOYEE' as const, name: 'Sofia Chen (EMPLOYEE)', desc: 'View own private wallet, PDF/QR & SEP-24 cash-out', to: '/dashboard/payslips' },
                 ].map((item) => (
                   <button
                     key={item.role}
@@ -195,6 +252,59 @@ function LoginInner() {
           </div>
         </div>
       </div>
+
+      {/* Auditor Viewing Key Backup Modal */}
+      {backupKey && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="glass-card rounded-3xl p-7 w-full max-w-lg border-emerald-400/40 space-y-5">
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-2xl bg-emerald-500/15 border border-emerald-400/40 flex items-center justify-center">
+                <KeyRound className="w-5 h-5 text-emerald-400" />
+              </div>
+              <div>
+                <h3 className="font-display text-xl font-bold text-white">Back up your Auditor Viewing Key</h3>
+                <p className="text-xs text-zinc-400">Workspace: {backupKey.workspaceName}</p>
+              </div>
+            </div>
+
+            <p className="text-xs text-amber-200 bg-amber-500/10 border border-amber-500/30 rounded-2xl p-3.5 leading-relaxed">
+              This <strong>ElGamal Viewing Key (`sk_auditor`)</strong> was generated strictly inside your browser and was <strong>never sent to our server</strong>. Save it safely to let your accountant decrypt tax &amp; audit records later.
+            </p>
+
+            <div>
+              <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-500 mb-1.5">
+                Viewing Private Key (Hex)
+              </div>
+              <div className="p-3 rounded-xl bg-black/50 border border-white/[0.1] font-mono text-[11px] text-emerald-300 break-all">
+                {backupKey.auditorPrivateKeyHex}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                onClick={handleCopyKey}
+                className="py-2.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 transition"
+              >
+                {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                {copied ? 'Copied!' : 'Copy Key'}
+              </button>
+              <button
+                onClick={handleDownloadKeyfile}
+                className="py-2.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-xs font-semibold text-emerald-300 inline-flex items-center justify-center gap-1.5 transition"
+              >
+                <Download className="w-3.5 h-3.5" /> Download JSON Keyfile
+              </button>
+            </div>
+
+            <button
+              onClick={() => router.push('/dashboard')}
+              className="w-full py-3.5 rounded-xl bg-gradient-to-r from-emerald-400 to-cyan-400 text-[#05060a] font-bold text-sm hover:brightness-110 transition"
+            >
+              I&apos;ve saved my Viewing Key — Enter Dashboard
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
