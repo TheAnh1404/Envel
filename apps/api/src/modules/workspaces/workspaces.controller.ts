@@ -1,4 +1,4 @@
-import { Body, Controller, Get, NotFoundException, Param, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
 import { CoreService } from '../../common/core.service';
 
 @Controller('workspaces')
@@ -208,11 +208,127 @@ export class WorkspacesController {
     return { ok: true, importedCount: imported };
   }
 
+  @Post(':id/members')
+  async addMember(
+    @Param('id') workspaceId: string,
+    @Body()
+    body: {
+      email: string;
+      fullName: string;
+      role?: 'OWNER' | 'APPROVER' | 'ACCOUNTANT' | 'EMPLOYEE';
+      department?: string;
+      salaryUsd: number;
+      splitBps?: number;
+      actorEmail?: string;
+    }
+  ) {
+    const wsRes = await this.core.query(`SELECT encrypted_dek FROM workspaces WHERE id = $1`, [workspaceId]);
+    if (wsRes.rows.length === 0) throw new NotFoundException('Workspace not found');
+    const dek = await this.core.crypto.unwrapDekWithMasterKey(this.core.getMasterKey(), new Uint8Array(wsRes.rows[0].encrypted_dek));
+
+    const email = body.email.trim().toLowerCase();
+    const amountCents = Math.max(100, Math.round(Number(body.salaryUsd || 0) * 100));
+    const splitBps = Math.max(0, Math.min(10000, Math.round(Number(body.splitBps || 0))));
+
+    return this.core.withTenant(workspaceId, async (client) => {
+      const emailHash = this.core.crypto.hashEmailBytes(email);
+      const kp = this.core.crypto.deriveElGamalKeypairFromSeed(`ENVEL_DEMO_USER:${email}`, 'ENVEL_USER_KEY_V1');
+      const walletAddr = this.core.crypto.deriveSmartWalletAddress(email);
+
+      const uRes = await client.query(
+        `INSERT INTO users (email, email_hash, display_name, passkey_wallet_id, elgamal_pubkey)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (email) DO UPDATE SET display_name = COALESCE(EXCLUDED.display_name, users.display_name)
+         RETURNING id`,
+        [email, this.core.toBytea(emailHash), body.fullName.trim(), walletAddr, this.core.toBytea(this.core.crypto.hexToBytes(kp.publicKeyHex))]
+      );
+
+      const encSalary = await this.core.crypto.encryptSalaryText(dek, String(amountCents));
+      const mRes = await client.query(
+        `INSERT INTO workspace_members (workspace_id, user_id, email, full_name, department, role, encrypted_salary, split_bps, status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'INVITED')
+         ON CONFLICT (workspace_id, email) DO UPDATE SET
+           full_name = EXCLUDED.full_name,
+           department = EXCLUDED.department,
+           role = EXCLUDED.role,
+           encrypted_salary = EXCLUDED.encrypted_salary,
+           split_bps = EXCLUDED.split_bps
+         RETURNING id, email, full_name, role, department, split_bps, status`,
+        [
+          workspaceId,
+          uRes.rows[0].id,
+          email,
+          body.fullName.trim(),
+          body.department?.trim() || 'Core Team',
+          body.role || 'EMPLOYEE',
+          this.core.toBytea(encSalary),
+          splitBps,
+        ]
+      );
+
+      await client.query(
+        `INSERT INTO audit_logs (workspace_id, actor_email, action, entity_type, entity_id, metadata)
+         VALUES ($1, $2, 'MEMBER_INVITED', 'workspace_member', $3, $4)`,
+        [workspaceId, body.actorEmail ?? 'admin@envel.io', mRes.rows[0].id, JSON.stringify({ email, role: body.role || 'EMPLOYEE', splitBps })]
+      );
+
+      return { ok: true, member: mRes.rows[0] };
+    });
+  }
+
+  @Delete(':id/members/:memberId')
+  async removeMember(
+    @Param('id') workspaceId: string,
+    @Param('memberId') memberId: string
+  ) {
+    return this.core.withTenant(workspaceId, async (client) => {
+      await client.query(`DELETE FROM workspace_members WHERE id = $1 AND workspace_id = $2`, [memberId, workspaceId]);
+      return { ok: true };
+    });
+  }
+
+  @Get(':id/wallet-summary')
+  async getWalletSummary(@Param('id') workspaceId: string, @Query('email') email: string) {
+    const normalized = (email || '').trim().toLowerCase();
+    return this.core.withTenant(workspaceId, async (client) => {
+      const itemsRes = await client.query(
+        `SELECT pi.claim_status, count(*)::int AS cnt
+         FROM payroll_items pi
+         JOIN workspace_members wm ON wm.id = pi.member_id
+         WHERE lower(wm.email) = $1
+         GROUP BY pi.claim_status`,
+        [normalized]
+      );
+      let claimedCount = 0;
+      let escrowedCount = 0;
+      for (const r of itemsRes.rows) {
+        if (r.claim_status === 'CLAIMED' || r.claim_status === 'SETTLED') claimedCount += r.cnt;
+        else escrowedCount += r.cnt;
+      }
+
+      const rampRes = await client.query(
+        `SELECT coalesce(sum(amount_usdc), 0)::float AS withdrawn_usdc, count(*)::int AS tx_count
+         FROM offramp_sessions
+         WHERE (webhook_payload->>'initiatedBy' = $1 OR user_id IN (SELECT id FROM users WHERE lower(email) = $1))
+           AND rail <> 'HOLD_USDC'`,
+        [normalized]
+      );
+
+      return {
+        email: normalized,
+        claimedCount,
+        escrowedCount,
+        withdrawnUsdc: Number(rampRes.rows[0]?.withdrawn_usdc || 0),
+        offrampTxCount: Number(rampRes.rows[0]?.tx_count || 0),
+      };
+    });
+  }
+
   @Patch(':id/members/:memberId')
   async updateMember(
     @Param('id') workspaceId: string,
     @Param('memberId') memberId: string,
-    @Body() body: { role?: string; splitBps?: number; salaryUsd?: number; status?: string }
+    @Body() body: { role?: string; department?: string; fullName?: string; splitBps?: number; salaryUsd?: number; status?: string }
   ) {
     const wsRes = await this.core.query(`SELECT encrypted_dek FROM workspaces WHERE id = $1`, [workspaceId]);
     if (wsRes.rows.length === 0) throw new NotFoundException('Workspace not found');
@@ -226,11 +342,13 @@ export class WorkspacesController {
       await client.query(
         `UPDATE workspace_members
          SET role = COALESCE($1, role),
-             split_bps = COALESCE($2, split_bps),
-             status = COALESCE($3, status),
-             encrypted_salary = COALESCE($4, encrypted_salary)
-         WHERE id = $5 AND workspace_id = $6`,
-        [body.role ?? null, body.splitBps ?? null, body.status ?? null, encSalary, memberId, workspaceId]
+             department = COALESCE($2, department),
+             full_name = COALESCE($3, full_name),
+             split_bps = COALESCE($4, split_bps),
+             status = COALESCE($5, status),
+             encrypted_salary = COALESCE($6, encrypted_salary)
+         WHERE id = $7 AND workspace_id = $8`,
+        [body.role ?? null, body.department ?? null, body.fullName ?? null, body.splitBps ?? null, body.status ?? null, encSalary, memberId, workspaceId]
       );
       return { ok: true };
     });

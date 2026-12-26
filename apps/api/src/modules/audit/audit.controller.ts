@@ -96,6 +96,79 @@ export class AuditController {
     return { ...result, verifiedAt: new Date().toISOString() };
   }
 
+  /**
+   * Offline QR Payslip Verifier: matches scanned/pasted QR JSON against immutable
+   * Pedersen commitment & ZK proof hash anchored in PostgreSQL/Soroban ledger.
+   */
+  @Post('verify-qr')
+  async verifyQrPayload(
+    @Body()
+    body: {
+      workspaceId: string;
+      qr: { commitment?: string; proofHash?: string; vault?: string; period?: string; txHash?: string };
+    }
+  ) {
+    const commitment = body.qr?.commitment?.trim();
+    const proofHash = body.qr?.proofHash?.trim();
+    if (!body.workspaceId || !commitment) {
+      throw new BadRequestException('workspaceId and qr.commitment are required');
+    }
+
+    return this.core.withTenant(body.workspaceId, async (client) => {
+      const res = await client.query(
+        `SELECT pi.id, pi.commitment_hex, pi.claim_status, pi.proof_verified, pi.zk_proof_json,
+                wm.full_name, wm.role, wm.department,
+                pr.period_label, pr.status AS run_status,
+                pc.tx_hash, pc.ledger_seq,
+                w.vault_contract_id, w.name AS workspace_name
+         FROM payroll_items pi
+         JOIN workspace_members wm ON wm.id = pi.member_id
+         JOIN payroll_runs pr ON pr.id = pi.payroll_run_id
+         JOIN workspaces w ON w.id = pi.workspace_id
+         LEFT JOIN payroll_chunks pc ON pc.id = pi.chunk_id
+         WHERE pi.commitment_hex = $1
+         LIMIT 1`,
+        [commitment]
+      );
+
+      if (res.rows.length === 0) {
+        return {
+          verified: false,
+          reason: 'No anchored Pedersen commitment matches this QR payload.',
+          checkedAt: new Date().toISOString(),
+        };
+      }
+
+      const row = res.rows[0];
+      const storedProofHash = row.zk_proof_json?.proofHashHex;
+      const proofHashMatch = !proofHash || proofHash === storedProofHash;
+      const vaultMatch = !body.qr.vault || body.qr.vault === row.vault_contract_id;
+      const zkCheck = this.core.crypto.verifyConfidentialPayrollItem(row.zk_proof_json);
+
+      return {
+        verified: proofHashMatch && vaultMatch && zkCheck.valid,
+        proofHashMatch,
+        vaultMatch,
+        zkMathValid: zkCheck.valid,
+        record: {
+          workspaceName: row.workspace_name,
+          vaultContractId: row.vault_contract_id,
+          recipientName: row.full_name,
+          role: row.role,
+          department: row.department,
+          periodLabel: row.period_label,
+          claimStatus: row.claim_status,
+          runStatus: row.run_status,
+          txHash: row.tx_hash,
+          ledgerSeq: row.ledger_seq ? Number(row.ledger_seq) : null,
+          commitmentHex: row.commitment_hex,
+          proofHashHex: storedProofHash,
+        },
+        checkedAt: new Date().toISOString(),
+      };
+    });
+  }
+
   @Get('logs')
   async getLogs(@Query('workspaceId') workspaceId: string) {
     if (!workspaceId) throw new BadRequestException('workspaceId is required');
