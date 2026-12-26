@@ -1,0 +1,151 @@
+name: Envel CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  crypto-and-db:
+    name: Crypto ZK Tests & DB Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install workspace dependencies
+        run: npm ci
+
+      - name: Build @envel/crypto
+        run: npm run build:crypto
+
+      - name: Run real secp256r1 ZK & KMS crypto test suite
+        run: npm --workspace=@envel/crypto test
+
+      - name: Build @envel/db
+        run: npm run build:db
+
+  api-and-web:
+    name: Build NestJS API & Next.js Web
+    runs-on: ubuntu-latest
+    needs: crypto-and-db
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install all workspace dependencies
+        run: npm ci
+
+      - name: Build shared packages & API
+        run: |
+          npm run build:crypto
+          npm run build:db
+          npm run build:api
+
+      - name: Build Next.js production frontend
+        env:
+          NEXT_PUBLIC_API_URL: http://localhost:4000
+          NEXT_PUBLIC_STELLAR_NETWORK: testnet
+          NEXT_TELEMETRY_DISABLED: '1'
+        run: npm run build:web
+
+  soroban-contracts:
+    name: Build Stellar Soroban WASM Contracts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32v1-none
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: contracts
+
+      - name: Build all 4 Soroban smart contracts (release WASM)
+        run: cargo build --manifest-path contracts/Cargo.toml --target wasm32v1-none --release
+
+      - name: Upload compiled WASM artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: envel-soroban-wasm
+          path: contracts/target/wasm32v1-none/release/*.wasm
+          retention-days: 14
+
+  docker-verify:
+    name: Verify Docker Builds
+    runs-on: ubuntu-latest
+    needs: api-and-web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Validate docker-compose.yml syntax
+        run: |
+          cp .env.example .env
+          docker compose config -q
+
+      - name: Build API Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile.api
+          push: false
+          load: true
+          tags: envel-api:ci
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,scope=api,mode=max
+
+      - name: Build Web Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile.web
+          push: false
+          load: true
+          tags: envel-web:ci
+          build-args: |
+            NEXT_PUBLIC_API_URL=http://localhost:4000
+            NEXT_PUBLIC_STELLAR_NETWORK=testnet
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,scope=web,mode=max
+
+      - name: Smoke-test API & Web containers
+        run: |
+          docker run -d --name envel-api-smoke -p 4000:4000 \
+            -e NODE_ENV=production \
+            -e DATABASE_URL="postgresql://dummy:dummy@127.0.0.1:5432/dummy?sslmode=disable" \
+            -e KMS_MASTER_KEY="$(openssl rand -hex 32)" \
+            -e JWT_SECRET="$(openssl rand -hex 32)" \
+            envel-api:ci
+
+          docker run -d --name envel-web-smoke -p 3000:3000 envel-web:ci
+
+          for i in $(seq 1 20); do
+            if curl -sf http://127.0.0.1:4000/api/health/live && curl -sf http://127.0.0.1:3000/api/health; then
+              echo "Both containers are LIVE and healthy!"
+              docker rm -f envel-api-smoke envel-web-smoke
+              exit 0
+            fi
+            sleep 2
+          done
+
+          echo "Container smoke test failed! Logs:"
+          docker logs envel-api-smoke || true
+          docker logs envel-web-smoke || true
+          exit 1

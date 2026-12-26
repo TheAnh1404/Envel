@@ -65,3 +65,23 @@ This Windows machine does not have MSVC `link.exe` Build Tools installed, so hos
 ```bash
 cargo build --manifest-path contracts/Cargo.toml --target wasm32v1-none --release
 ```
+
+## Docker & CI/CD
+
+### Run with Docker Compose (using Neon Cloud `.env`)
+```bash
+docker compose up --build -d
+```
+
+### Run with Docker Compose (offline local PostgreSQL 16)
+```bash
+docker compose --profile local-db up --build -d
+```
+
+### Automated GitHub Actions Pipelines
+- **CI (`.github/workflows/ci.yml`)**: On every push & PR to `main`:
+  1. Builds `@envel/crypto` & `@envel/db` and runs the real `secp256r1` ZK + KMS unit test suite.
+  2. Builds `@envel/api` (NestJS 11) and `@envel/web` (Next.js 15 standalone).
+  3. Compiles all 4 **Stellar Soroban Rust smart contracts** to release `.wasm` (`wasm32v1-none`) and uploads artifacts.
+  4. Validates `docker-compose.yml`, builds both Docker images, and smoke-tests live container healthchecks.
+- **CD (`.github/workflows/cd.yml`)**: On push to `main` or version tags (`v*`), builds and publishes `envel-api` and `envel-web` images to GitHub Container Registry (`ghcr.io`).

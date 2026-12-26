@@ -1,0 +1,28 @@
+# Git & env
+.git
+.gitignore
+.env
+.env.local
+.env.*.local
+
+# Dependencies & builds
+node_modules
+**/node_modules
+dist
+**/dist
+.next
+**/.next
+out
+**/out
+target
+contracts/target
+*.tsbuildinfo
+
+# Local artifacts & logs
+apps/api/storage
+*.log
+npm-debug.log*
+.DS_Store
+
+# Large blueprint images (not needed inside runtime images)
+*.png

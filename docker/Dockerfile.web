@@ -1,0 +1,52 @@
+# syntax=docker/dockerfile:1.7
+# Envel Layer 1: Next.js 15 App Router Frontend (Standalone Build)
+
+# --- Stage 1: Builder ---
+FROM node:22-alpine AS builder
+WORKDIR /app
+
+ARG NEXT_PUBLIC_API_URL=http://localhost:4000
+ARG NEXT_PUBLIC_STELLAR_NETWORK=testnet
+ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
+ENV NEXT_PUBLIC_STELLAR_NETWORK=${NEXT_PUBLIC_STELLAR_NETWORK}
+ENV NEXT_TELEMETRY_DISABLED=1
+
+# Copy all workspace manifests so npm ci matches package-lock.json cleanly
+COPY package.json package-lock.json tsconfig.base.json ./
+COPY packages/crypto/package.json packages/crypto/tsconfig.json ./packages/crypto/
+COPY packages/db/package.json ./packages/db/
+COPY apps/api/package.json ./apps/api/
+COPY apps/web/package.json apps/web/tsconfig.json apps/web/next.config.ts apps/web/postcss.config.mjs ./apps/web/
+
+RUN npm ci --workspace=@envel/crypto --workspace=@envel/web --include-workspace-root
+
+COPY packages/crypto/src ./packages/crypto/src
+COPY apps/web/src ./apps/web/src
+RUN mkdir -p apps/web/public
+
+RUN npm run build:crypto \
+ && npm run build:web
+
+# --- Stage 2: Minimal Standalone Runner ---
+FROM node:22-alpine AS runner
+WORKDIR /app
+
+ENV NODE_ENV=production
+ENV NEXT_TELEMETRY_DISABLED=1
+ENV PORT=3000
+ENV HOSTNAME=0.0.0.0
+
+RUN addgroup --system --gid 1001 nodejs \
+ && adduser --system --uid 1001 nextjs
+
+COPY --from=builder --chown=nextjs:nodejs /app/apps/web/.next/standalone ./
+COPY --from=builder --chown=nextjs:nodejs /app/apps/web/.next/static ./apps/web/.next/static
+COPY --from=builder --chown=nextjs:nodejs /app/apps/web/public ./apps/web/public
+
+USER nextjs
+EXPOSE 3000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+
+CMD ["node", "apps/web/server.js"]
