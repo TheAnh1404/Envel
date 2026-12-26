@@ -1,0 +1,25 @@
+{
+  "name": "envel-monorepo",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Envel — Confidential Non-Custodial Payroll & Revenue Split SaaS on Stellar Soroban",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build:crypto": "npm --workspace=@envel/crypto run build",
+    "build:db": "npm --workspace=@envel/db run build",
+    "build:api": "npm --workspace=@envel/api run build",
+    "build:web": "npm --workspace=@envel/web run build",
+    "build": "npm run build:crypto && npm run build:db && npm run build:api && npm run build:web",
+    "db:migrate": "npm --workspace=@envel/db run migrate",
+    "db:seed": "npm --workspace=@envel/db run seed",
+    "dev:api": "npm --workspace=@envel/api run dev",
+    "dev:web": "npm --workspace=@envel/web run dev",
+    "contracts:check": "cargo check --manifest-path contracts/Cargo.toml"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
