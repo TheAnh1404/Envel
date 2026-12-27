@@ -25,13 +25,12 @@ jobs:
         with:
           workspaces: contracts
 
-      - name: Install Stellar CLI (official prebuilt release)
+      - name: Install Stellar CLI
         run: |
           set -euo pipefail
           curl -fsSL https://github.com/stellar/stellar-cli/raw/main/install.sh | sh
           export PATH="$HOME/.local/bin:$HOME/.cargo/bin:/usr/local/bin:$PATH"
           STELLAR_BIN=$(which stellar)
-          echo "Found stellar CLI at: $STELLAR_BIN"
           echo "$(dirname "$STELLAR_BIN")" >> "$GITHUB_PATH"
           "$STELLAR_BIN" --version
 
@@ -40,47 +39,39 @@ jobs:
           cargo build --manifest-path contracts/Cargo.toml --target wasm32v1-none --release
           ls -lh contracts/target/wasm32v1-none/release/*.wasm
 
-      - name: Deploy & initialize contracts on Stellar Soroban Testnet
-        env:
-          AUDITOR_PUBKEY_HEX: "036a74bed6dcc845b0ac1ae1d637e869002841e97df4da56c6f6da93623ba4bd68"
+      - name: Generate and fund Testnet deployer accounts
         run: |
           set -euo pipefail
-          export PATH="$HOME/.local/bin:$HOME/.cargo/bin:/usr/local/bin:$PATH"
-
-          # Generate ephemeral Testnet deployer + co-approver accounts funded via Friendbot
-          # Private keys stay strictly in local runner keystore and are NEVER printed or committed.
-          stellar keys generate --global envel-deployer --network testnet --fund
-          stellar keys generate --global envel-approver-2 --network testnet --fund
-
+          stellar keys generate envel-deployer --network testnet --fund --overwrite
+          stellar keys generate envel-approver-2 --network testnet --fund --overwrite
           DEPLOYER_PUB=$(stellar keys address envel-deployer)
           APPROVER2_PUB=$(stellar keys address envel-approver-2)
-          echo "Deployer Public Key:  $DEPLOYER_PUB"
-          echo "Approver2 Public Key: $APPROVER2_PUB"
+          echo "DEPLOYER_PUB=$DEPLOYER_PUB" >> "$GITHUB_ENV"
+          echo "APPROVER2_PUB=$APPROVER2_PUB" >> "$GITHUB_ENV"
+          echo "Deployer: $DEPLOYER_PUB"
+          echo "Approver2: $APPROVER2_PUB"
 
-          # 1. Deploy EmailClaimEscrowContract
+      - name: 1. Deploy EmailClaimEscrowContract
+        run: |
+          set -euo pipefail
           ESCROW_ID=$(stellar contract deploy \
             --wasm contracts/target/wasm32v1-none/release/email_claim_escrow.wasm \
             --source envel-deployer \
             --network testnet)
-          echo "EMAIL_CLAIM_ESCROW_CONTRACT_ID=$ESCROW_ID"
+          echo "ESCROW_ID=$ESCROW_ID" >> "$GITHUB_ENV"
+          echo "Deployed EmailClaimEscrowContract: $ESCROW_ID"
 
-          # 2. Upload PasskeyAccountContract WASM & deploy one live reference smart account
+      - name: 2. Upload & deploy reference PasskeyAccountContract
+        run: |
+          set -euo pipefail
           PASSKEY_WASM_HASH=$(stellar contract upload \
             --wasm contracts/target/wasm32v1-none/release/passkey_account.wasm \
             --source envel-deployer \
             --network testnet)
-          echo "PASSKEY_ACCOUNT_WASM_HASH=$PASSKEY_WASM_HASH"
+          echo "PASSKEY_WASM_HASH=$PASSKEY_WASM_HASH" >> "$GITHUB_ENV"
 
-          # Generate a valid uncompressed 65-byte secp256r1 pubkey (0x04 || x || y)
-          UNCOMPRESSED_PK=$(python3 -c "
-          import subprocess, re
-          subprocess.check_call(['openssl','ecparam','-name','prime256v1','-genkey','-noout','-out','/tmp/pk.pem'])
-          out = subprocess.check_output(['openssl','ec','-in','/tmp/pk.pem','-text','-noout']).decode()
-          m = re.search(r'pub:\s+([0-9a-fA-F:\s]+)ASN1', out)
-          hex_pk = re.sub(r'[^0-9a-fA-F]', '', m.group(1))
-          assert len(hex_pk) == 130 and hex_pk.startswith('04'), len(hex_pk)
-          print(hex_pk)
-          ")
+          UNCOMPRESSED_PK=$(node -e "const c=require('crypto');const e=c.createECDH('prime256v1');e.generateKeys();console.log(e.getPublicKey('hex','uncompressed'));")
+          echo "Generated secp256r1 pubkey length: ${#UNCOMPRESSED_PK}"
 
           PASSKEY_ACCOUNT_ID=$(stellar contract deploy \
             --wasm contracts/target/wasm32v1-none/release/passkey_account.wasm \
@@ -90,30 +81,39 @@ jobs:
             --secp256r1_pubkey "$UNCOMPRESSED_PK" \
             --credential_id "656e76656c5f7265665f63726564" \
             --guardians "[\"$DEPLOYER_PUB\"]")
-          echo "PASSKEY_ACCOUNT_CONTRACT_ID=$PASSKEY_ACCOUNT_ID"
+          echo "PASSKEY_ACCOUNT_ID=$PASSKEY_ACCOUNT_ID" >> "$GITHUB_ENV"
+          echo "Deployed PasskeyAccountContract: $PASSKEY_ACCOUNT_ID"
 
-          # 3. Upload PayrollVaultContract WASM (used by WorkspaceFactoryContract.deploy_v2)
+      - name: 3. Upload PayrollVaultContract WASM
+        run: |
+          set -euo pipefail
           VAULT_WASM_HASH=$(stellar contract upload \
             --wasm contracts/target/wasm32v1-none/release/payroll_vault.wasm \
             --source envel-deployer \
             --network testnet)
-          echo "PAYROLL_VAULT_WASM_HASH=$VAULT_WASM_HASH"
+          echo "VAULT_WASM_HASH=$VAULT_WASM_HASH" >> "$GITHUB_ENV"
+          echo "Uploaded PayrollVault WASM hash: $VAULT_WASM_HASH"
 
-          # 4. Deploy test USDC Soroban Asset Contract (SAC) issued by deployer on Testnet
+      - name: 4. Deploy test USDC SAC
+        run: |
+          set -euo pipefail
           USDC_SAC_ID=$(stellar contract asset deploy \
             --asset "USDC:$DEPLOYER_PUB" \
             --source envel-deployer \
             --network testnet)
-          echo "USDC_SAC_CONTRACT_ID=$USDC_SAC_ID"
+          echo "USDC_SAC_ID=$USDC_SAC_ID" >> "$GITHUB_ENV"
+          echo "Deployed test USDC SAC: $USDC_SAC_ID"
 
-          # 5. Deploy WorkspaceFactoryContract
+      - name: 5. Deploy & initialize WorkspaceFactoryContract
+        run: |
+          set -euo pipefail
           FACTORY_ID=$(stellar contract deploy \
             --wasm contracts/target/wasm32v1-none/release/workspace_factory.wasm \
             --source envel-deployer \
             --network testnet)
-          echo "WORKSPACE_FACTORY_CONTRACT_ID=$FACTORY_ID"
+          echo "FACTORY_ID=$FACTORY_ID" >> "$GITHUB_ENV"
+          echo "Deployed WorkspaceFactoryContract: $FACTORY_ID"
 
-          # 6. Initialize WorkspaceFactoryContract on-chain
           stellar contract invoke \
             --id "$FACTORY_ID" \
             --source envel-deployer \
@@ -125,8 +125,11 @@ jobs:
             --usdc_token "$USDC_SAC_ID" \
             --escrow_contract "$ESCROW_ID"
 
-          # 7. Deploy real isolated PayrollVaultContract for workspace "envel_labs" via factory deploy_v2
-          SALT_HEX=$(python3 -c "import hashlib; print(hashlib.sha256(b'envel_labs:testnet:v1').hexdigest())")
+      - name: 6. Deploy isolated Envel Labs PayrollVaultContract via Factory
+        run: |
+          set -euo pipefail
+          SALT_HEX=$(node -e "const c=require('crypto');console.log(c.createHash('sha256').update('envel_labs:testnet:v1').digest('hex'));")
+          AUDITOR_PK="036a74bed6dcc845b0ac1ae1d637e869002841e97df4da56c6f6da93623ba4bd68"
           ENVEL_LABS_VAULT_ID=$(stellar contract invoke \
             --id "$FACTORY_ID" \
             --source envel-deployer \
@@ -138,59 +141,46 @@ jobs:
             --owner "$DEPLOYER_PUB" \
             --approvers "[\"$DEPLOYER_PUB\",\"$APPROVER2_PUB\"]" \
             --multisig_threshold 2 \
-            --auditor_pubkey "$AUDITOR_PUBKEY_HEX" | tr -d '"\r\n ')
-          echo "ENVEL_LABS_VAULT_CONTRACT_ID=$ENVEL_LABS_VAULT_ID"
+            --auditor_pubkey "$AUDITOR_PK" | tr -d '"\r\n ')
+          echo "ENVEL_LABS_VAULT_ID=$ENVEL_LABS_VAULT_ID" >> "$GITHUB_ENV"
+          echo "Deployed Envel Labs Vault: $ENVEL_LABS_VAULT_ID"
 
-          # Save strictly PUBLIC deployment manifest
-          mkdir -p deployments
-          python3 - <<PY
-          import json, datetime
-          data = {
-            "network": "testnet",
-            "networkPassphrase": "Test SDF Network ; September 2015",
-            "rpcUrl": "https://soroban-testnet.stellar.org",
-            "deployedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-            "deployerPublicKey": "$DEPLOYER_PUB",
-            "approver2PublicKey": "$APPROVER2_PUB",
-            "contracts": {
-              "workspaceFactory": "$FACTORY_ID",
-              "envelLabsVault": "$ENVEL_LABS_VAULT_ID",
-              "emailClaimEscrow": "$ESCROW_ID",
-              "passkeyAccountRef": "$PASSKEY_ACCOUNT_ID",
-              "usdcSac": "$USDC_SAC_ID"
-            },
-            "wasmHashes": {
-              "payrollVault": "$VAULT_WASM_HASH",
-              "passkeyAccount": "$PASSKEY_WASM_HASH"
-            },
-            "explorer": {
-              "workspaceFactory": "https://stellar.expert/explorer/testnet/contract/$FACTORY_ID",
-              "envelLabsVault": "https://stellar.expert/explorer/testnet/contract/$ENVEL_LABS_VAULT_ID",
-              "emailClaimEscrow": "https://stellar.expert/explorer/testnet/contract/$ESCROW_ID",
-              "passkeyAccountRef": "https://stellar.expert/explorer/testnet/contract/$PASSKEY_ACCOUNT_ID",
-              "usdcSac": "https://stellar.expert/explorer/testnet/contract/$USDC_SAC_ID"
-            }
-          }
-          with open("deployments/testnet.json", "w") as f:
-            json.dump(data, f, indent=2)
-          print(json.dumps(data, indent=2))
-          PY
-
-          # Write Stellar Expert links to job summary
-          {
-            echo "## Envel Real Stellar Soroban Testnet Deployment"
-            echo "- **Envel Labs Vault (`PayrollVaultContract`)**: \`$ENVEL_LABS_VAULT_ID\` — https://stellar.expert/explorer/testnet/contract/$ENVEL_LABS_VAULT_ID"
-            echo "- **Workspace Factory (`WorkspaceFactoryContract`)**: \`$FACTORY_ID\` — https://stellar.expert/explorer/testnet/contract/$FACTORY_ID"
-            echo "- **Email Claim Escrow (`EmailClaimEscrowContract`)**: \`$ESCROW_ID\` — https://stellar.expert/explorer/testnet/contract/$ESCROW_ID"
-            echo "- **Passkey Account Ref (`PasskeyAccountContract`)**: \`$PASSKEY_ACCOUNT_ID\` — https://stellar.expert/explorer/testnet/contract/$PASSKEY_ACCOUNT_ID"
-            echo "- **Test USDC SAC**: \`$USDC_SAC_ID\` — https://stellar.expert/explorer/testnet/contract/$USDC_SAC_ID"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-          # Wipe ephemeral private keys from runner
-          rm -rf "$HOME/.config/stellar" /tmp/pk.pem || true
-
-      - name: Commit public deployments/testnet.json manifest
+      - name: Write & commit public deployments/testnet.json
         run: |
+          set -euo pipefail
+          mkdir -p deployments
+          node -e '
+            const fs = require("fs");
+            const data = {
+              network: "testnet",
+              networkPassphrase: "Test SDF Network ; September 2015",
+              rpcUrl: "https://soroban-testnet.stellar.org",
+              deployedAt: new Date().toISOString(),
+              deployerPublicKey: process.env.DEPLOYER_PUB,
+              approver2PublicKey: process.env.APPROVER2_PUB,
+              contracts: {
+                workspaceFactory: process.env.FACTORY_ID,
+                envelLabsVault: process.env.ENVEL_LABS_VAULT_ID,
+                emailClaimEscrow: process.env.ESCROW_ID,
+                passkeyAccountRef: process.env.PASSKEY_ACCOUNT_ID,
+                usdcSac: process.env.USDC_SAC_ID
+              },
+              wasmHashes: {
+                payrollVault: process.env.VAULT_WASM_HASH,
+                passkeyAccount: process.env.PASSKEY_WASM_HASH
+              },
+              explorer: {
+                workspaceFactory: `https://stellar.expert/explorer/testnet/contract/${process.env.FACTORY_ID}`,
+                envelLabsVault: `https://stellar.expert/explorer/testnet/contract/${process.env.ENVEL_LABS_VAULT_ID}`,
+                emailClaimEscrow: `https://stellar.expert/explorer/testnet/contract/${process.env.ESCROW_ID}`,
+                passkeyAccountRef: `https://stellar.expert/explorer/testnet/contract/${process.env.PASSKEY_ACCOUNT_ID}`,
+                usdcSac: `https://stellar.expert/explorer/testnet/contract/${process.env.USDC_SAC_ID}`
+              }
+            };
+            fs.writeFileSync("deployments/testnet.json", JSON.stringify(data, null, 2) + "\n");
+            console.log(JSON.stringify(data, null, 2));
+          '
+          rm -rf "$HOME/.config/stellar" || true
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add deployments/testnet.json
