@@ -91,9 +91,18 @@ export default function DashboardOverviewPage() {
             Isolated Non-Custodial Vault
           </div>
           <h1 className="font-display text-3xl font-bold text-white">{overview.workspace.name}</h1>
-          <p className="text-sm text-zinc-400 mt-1 font-mono">
-            Contract: {shortHex(overview.workspace.vaultContractId, 10, 8)} • M-of-N Policy:{' '}
-            <span className="text-white">{overview.workspace.multisigThreshold}-of-{overview.stats.approverCount}</span>
+          <p className="text-sm text-zinc-400 mt-1 font-mono flex flex-wrap items-center gap-2">
+            <span>Contract:</span>
+            <a
+              href={`https://stellar.expert/explorer/testnet/contract/${overview.workspace.vaultContractId}`}
+              target="_blank"
+              rel="noreferrer"
+              className="text-emerald-300 hover:underline inline-flex items-center gap-1"
+            >
+              {shortHex(overview.workspace.vaultContractId, 10, 8)}
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </a>
+            <span>• M-of-N Policy: <span className="text-white">{overview.workspace.multisigThreshold}-of-{overview.stats.approverCount}</span></span>
           </p>
         </div>
 

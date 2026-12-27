@@ -60,6 +60,17 @@ npm --workspace=@envel/web run start
 - **Employee Zero-Wallet Magic Claim Link:** `http://localhost:3000/claim/envel-demo-claim-anh-2026`
 - **Accountant Viewing Key:** Click **"Load Envel Labs Demo Key"** inside `/dashboard/audit`
 
+### Deployed Stellar Soroban Testnet Contracts (Live & Verified)
+Manifest: [`deployments/testnet.json`](deployments/testnet.json)
+
+| Contract | Address | Stellar Expert |
+| :--- | :--- | :--- |
+| **Envel Labs Vault (`PayrollVaultContract`)** | `CDZYEF32PQSHOFIM2NGILK7KAGNB24Y6VWQLJQJ4B24RT6WIHCGI2FG7` | [View](https://stellar.expert/explorer/testnet/contract/CDZYEF32PQSHOFIM2NGILK7KAGNB24Y6VWQLJQJ4B24RT6WIHCGI2FG7) |
+| **Workspace Factory (`WorkspaceFactoryContract`)** | `CB6E23F32JWBDT2NWREKP3BKZIL7ACDK4NJ3UWG5QKQP74XIOJDSRE5R` | [View](https://stellar.expert/explorer/testnet/contract/CB6E23F32JWBDT2NWREKP3BKZIL7ACDK4NJ3UWG5QKQP74XIOJDSRE5R) |
+| **Email Claim Escrow (`EmailClaimEscrowContract`)** | `CDOGOSZ6T53HTEIIU4QO73PIJAQXB6OFKDRJKK4WCFRIA5YFTGI4T5TQ` | [View](https://stellar.expert/explorer/testnet/contract/CDOGOSZ6T53HTEIIU4QO73PIJAQXB6OFKDRJKK4WCFRIA5YFTGI4T5TQ) |
+| **Passkey Account Ref (`PasskeyAccountContract`)** | `CCOLJPQQUQIX6SUK373BHNJLPZ74HQN3PNQI5BGQLDXEW2RMWQBRGRU4` | [View](https://stellar.expert/explorer/testnet/contract/CCOLJPQQUQIX6SUK373BHNJLPZ74HQN3PNQI5BGQLDXEW2RMWQBRGRU4) |
+| **Test USDC SAC** | `CDQMPRISMMN5HABV7AJEDXK3BGO5TPCWXWUARNDBBKCG6NOZFFNPUID5` | [View](https://stellar.expert/explorer/testnet/contract/CDQMPRISMMN5HABV7AJEDXK3BGO5TPCWXWUARNDBBKCG6NOZFFNPUID5) |
+
 ### Building Soroban WASM Contracts
 This Windows machine does not have MSVC `link.exe` Build Tools installed, so host proc-macro scripts cannot compile locally. To build the `.wasm` artifacts, install Visual Studio Build Tools (C++ workload) or run in Linux / WSL / CI:
 ```bash

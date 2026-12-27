@@ -43,14 +43,22 @@ export class IndexerController {
       }
     }
 
+    const factoryId = process.env.WORKSPACE_FACTORY_CONTRACT_ID || 'CB6E23F32JWBDT2NWREKP3BKZIL7ACDK4NJ3UWG5QKQP74XIOJDSRE5R';
+    const vaultId = process.env.ENVEL_LABS_VAULT_CONTRACT_ID || 'CDZYEF32PQSHOFIM2NGILK7KAGNB24Y6VWQLJQJ4B24RT6WIHCGI2FG7';
+    const passkeyId = process.env.PASSKEY_ACCOUNT_CONTRACT_ID || 'CCOLJPQQUQIX6SUK373BHNJLPZ74HQN3PNQI5BGQLDXEW2RMWQBRGRU4';
+    const escrowId = process.env.EMAIL_CLAIM_ESCROW_CONTRACT_ID || 'CDOGOSZ6T53HTEIIU4QO73PIJAQXB6OFKDRJKK4WCFRIA5YFTGI4T5TQ';
+    const usdcSacId = process.env.USDC_SAC_CONTRACT_ID || 'CDQMPRISMMN5HABV7AJEDXK3BGO5TPCWXWUARNDBBKCG6NOZFFNPUID5';
+    const exp = (id: string) => `https://stellar.expert/explorer/testnet/contract/${id}`;
+
     return {
       indexer: dbState.rows[0] ?? null,
       sorobanTestnetRpc: this.lastRpcCheck,
       contracts: [
-        { name: 'WorkspaceFactoryContract', role: 'deploy_v2 isolated company vault factory', status: 'READY' },
-        { name: 'PayrollVaultContract', role: 'Confidential balance, M-of-N multisig, batch ZK verifier', status: 'READY' },
-        { name: 'PasskeyAccountContract', role: 'Custom __check_auth secp256r1 + 48h guardian recovery', status: 'READY' },
-        { name: 'EmailClaimEscrowContract', role: 'sha256(email_hash) zero-wallet onboarding escrow', status: 'READY' },
+        { name: 'WorkspaceFactoryContract', role: 'deploy_v2 isolated company vault factory', status: 'DEPLOYED', contractId: factoryId, explorerUrl: exp(factoryId) },
+        { name: 'PayrollVaultContract (Envel Labs)', role: 'Confidential balance, M-of-N multisig, batch ZK verifier', status: 'DEPLOYED', contractId: vaultId, explorerUrl: exp(vaultId) },
+        { name: 'PasskeyAccountContract', role: 'Custom __check_auth secp256r1 + 48h guardian recovery', status: 'DEPLOYED', contractId: passkeyId, explorerUrl: exp(passkeyId) },
+        { name: 'EmailClaimEscrowContract', role: 'sha256(email_hash) zero-wallet onboarding escrow', status: 'DEPLOYED', contractId: escrowId, explorerUrl: exp(escrowId) },
+        { name: 'Test USDC SAC', role: 'Soroban Asset Contract for confidential vault deposits', status: 'DEPLOYED', contractId: usdcSacId, explorerUrl: exp(usdcSacId) },
       ],
     };
   }

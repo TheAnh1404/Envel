@@ -53,7 +53,9 @@ async function seed() {
   const auditorKp = deriveElGamalKeypairFromSeed(DEMO_AUDITOR_SEED, 'ENVEL_AUDITOR_KEY_V1');
   const dek = await generateDek();
   const wrappedDek = await wrapDekWithMasterKey(MASTER_KEY, dek);
-  const vaultContractId = deriveDeterministicVaultId(slug, '2026-launch-salt');
+  const vaultContractId =
+    process.env.ENVEL_LABS_VAULT_CONTRACT_ID ||
+    'CDZYEF32PQSHOFIM2NGILK7KAGNB24Y6VWQLJQJ4B24RT6WIHCGI2FG7';
 
   const wsRes = await pool.query(
     `INSERT INTO workspaces (name, slug, vault_contract_id, vault_balance_cents, auditor_pubkey, encrypted_dek, multisig_threshold, plan_tier)

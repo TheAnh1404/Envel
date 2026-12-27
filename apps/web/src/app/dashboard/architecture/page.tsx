@@ -87,13 +87,23 @@ export default function ArchitecturePage() {
         <div className="grid sm:grid-cols-2 gap-4">
           {indexer?.contracts?.map((c: any) => (
             <div key={c.name} className="p-4 rounded-2xl bg-white/[0.03] border border-white/[0.07]">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="font-mono text-sm font-semibold text-white">{c.name}</span>
-                <span className="inline-flex items-center gap-1 text-[10px] font-mono text-emerald-300">
+                <span className="inline-flex items-center gap-1 text-[10px] font-mono text-emerald-300 shrink-0">
                   <CheckCircle2 className="w-3 h-3" /> {c.status}
                 </span>
               </div>
               <p className="text-xs text-zinc-400 mt-1.5">{c.role}</p>
+              {c.contractId && (
+                <a
+                  href={c.explorerUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mt-2.5 inline-flex items-center gap-1.5 font-mono text-[11px] text-cyan-300 hover:underline break-all"
+                >
+                  {c.contractId} ↗
+                </a>
+              )}
             </div>
           ))}
         </div>
