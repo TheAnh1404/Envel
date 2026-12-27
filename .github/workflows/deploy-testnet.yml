@@ -25,14 +25,12 @@ jobs:
         with:
           workspaces: contracts
 
-      - name: Install Stellar CLI
+      - name: Install Stellar CLI v30.1.0
         run: |
           set -euo pipefail
-          curl -fsSL https://github.com/stellar/stellar-cli/raw/main/install.sh | sh
-          export PATH="$HOME/.local/bin:$HOME/.cargo/bin:/usr/local/bin:$PATH"
-          STELLAR_BIN=$(which stellar)
-          echo "$(dirname "$STELLAR_BIN")" >> "$GITHUB_PATH"
-          "$STELLAR_BIN" --version
+          curl -fsSL "https://github.com/stellar/stellar-cli/releases/download/v30.1.0/stellar-cli-30.1.0-x86_64-unknown-linux-gnu.tar.gz" | tar -xz -C /usr/local/bin stellar
+          chmod +x /usr/local/bin/stellar
+          stellar --version
 
       - name: Build all 4 Soroban WASM contracts (release)
         run: |
@@ -42,8 +40,8 @@ jobs:
       - name: Generate and fund Testnet deployer accounts
         run: |
           set -euo pipefail
-          stellar keys generate envel-deployer --network testnet --fund --overwrite
-          stellar keys generate envel-approver-2 --network testnet --fund --overwrite
+          stellar keys generate envel-deployer --network testnet --fund
+          stellar keys generate envel-approver-2 --network testnet --fund
           DEPLOYER_PUB=$(stellar keys address envel-deployer)
           APPROVER2_PUB=$(stellar keys address envel-approver-2)
           echo "DEPLOYER_PUB=$DEPLOYER_PUB" >> "$GITHUB_ENV"
