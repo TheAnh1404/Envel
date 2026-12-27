@@ -1,0 +1,26 @@
+{
+  "network": "testnet",
+  "networkPassphrase": "Test SDF Network ; September 2015",
+  "rpcUrl": "https://soroban-testnet.stellar.org",
+  "deployedAt": "2026-12-27T05:06:26.613Z",
+  "deployerPublicKey": "GC3LS363VM3JIWAR5WYEEI4TTDEMMXBT4COLEKLUFQFI23XCNEJPNDGK",
+  "approver2PublicKey": "GBF54QKIK3GI4OPV4FTQ2WMFHRYESAOYWUAZIKIFJBYCG5DZ3D7ZBAUG",
+  "contracts": {
+    "workspaceFactory": "CB6E23F32JWBDT2NWREKP3BKZIL7ACDK4NJ3UWG5QKQP74XIOJDSRE5R",
+    "envelLabsVault": "CDZYEF32PQSHOFIM2NGILK7KAGNB24Y6VWQLJQJ4B24RT6WIHCGI2FG7",
+    "emailClaimEscrow": "CDOGOSZ6T53HTEIIU4QO73PIJAQXB6OFKDRJKK4WCFRIA5YFTGI4T5TQ",
+    "passkeyAccountRef": "CCOLJPQQUQIX6SUK373BHNJLPZ74HQN3PNQI5BGQLDXEW2RMWQBRGRU4",
+    "usdcSac": "CDQMPRISMMN5HABV7AJEDXK3BGO5TPCWXWUARNDBBKCG6NOZFFNPUID5"
+  },
+  "wasmHashes": {
+    "payrollVault": "9e7fc6184f16650d08602edddd602bdec02d56014af787a80e41fa861427175d",
+    "passkeyAccount": "2f3cfa659de55909e2913fb7c2d44ba166a40c4a17ce42e334d53f17565a225a"
+  },
+  "explorer": {
+    "workspaceFactory": "https://stellar.expert/explorer/testnet/contract/CB6E23F32JWBDT2NWREKP3BKZIL7ACDK4NJ3UWG5QKQP74XIOJDSRE5R",
+    "envelLabsVault": "https://stellar.expert/explorer/testnet/contract/CDZYEF32PQSHOFIM2NGILK7KAGNB24Y6VWQLJQJ4B24RT6WIHCGI2FG7",
+    "emailClaimEscrow": "https://stellar.expert/explorer/testnet/contract/CDOGOSZ6T53HTEIIU4QO73PIJAQXB6OFKDRJKK4WCFRIA5YFTGI4T5TQ",
+    "passkeyAccountRef": "https://stellar.expert/explorer/testnet/contract/CCOLJPQQUQIX6SUK373BHNJLPZ74HQN3PNQI5BGQLDXEW2RMWQBRGRU4",
+    "usdcSac": "https://stellar.expert/explorer/testnet/contract/CDQMPRISMMN5HABV7AJEDXK3BGO5TPCWXWUARNDBBKCG6NOZFFNPUID5"
+  }
+}
